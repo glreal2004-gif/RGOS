@@ -45,7 +45,7 @@ def idx(pfx): return next(i for i, l in enumerate(lines) if l.startswith(pfx))
 pre = lines[idx("# per-device default"):idx('KMODS_KEEP="${KMODS_KEEP')+1]
 fns = lines[idx("copy_modules() {"):idx("for part in")]
 def run(env, body):
-    script = "set -euo pipefail\nout=%s\n%s\n%s\n%s\n" % (out, env, "\n".join(pre + fns), body)
+    script = "set -euo pipefail\nout=%s\nUSB_WIFI='' USB_WIFI_KMODS='' USB_WIFI_FW=''\n%s\n%s\n%s\n" % (out, env, "\n".join(pre + fns), body)
     return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
 
 r = run("DEVICE=trimui-smart-pro", f"copy_modules {ver}; copy_firmware {fw}")
@@ -54,7 +54,10 @@ check(sorted(os.listdir(out)) == ["firmware", "modules.order", "xradio_core_tsp.
       "Smart Pro: only the three _tsp modules are copied (no GPU, no non-tsp xradio, no Realtek)")
 check(open(f"{out}/modules.order").read().split() == ["xradio_mac_tsp.ko", "xradio_core_tsp.ko", "xradio_wlan_tsp.ko"],
       "modules.order = mac, core, wlan")
-check(sorted(os.listdir(f"{out}/firmware")) == ["boot_xr829.bin", "etf_xr829.bin", "fw_xr829.bin"], "Smart Pro: only the XR829 firmware")
+fw_dir = f"{out}/firmware"
+check(os.path.isdir(fw_dir), "copy_firmware creates its output directory")
+check(sorted(os.listdir(fw_dir)) == ["boot_xr829.bin", "etf_xr829.bin", "fw_xr829.bin"] if os.path.isdir(fw_dir) else False,
+      "Smart Pro: only the XR829 firmware")
 
 # --- functional: knulli_tool kmods puts them in the ramdisk tree in that order, firmware in /lib/firmware ---
 sys.path.insert(0, os.path.join(ROOT, "tools"))
