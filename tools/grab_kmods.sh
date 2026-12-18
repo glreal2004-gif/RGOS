@@ -40,7 +40,7 @@ fi
 # (^rtw|^rtl|^8[0-9]{3}|...) also pulled in every USB dongle driver (rtlwifi, rtl8192cu, 8812au, 8188eu: ~21 MB, ~6.4 MB gzipped),
 # which blew the 3.3 MB ramdisk budget, so build.sh dropped ALL modules. 8821cs.ko alone is ~1 MB gzipped. It has no module
 # dependencies (cfg80211/rfkill are built into the kernel) and embeds its firmware. USB dongles: use USB_WIFI=1 / WIFI_RE=... instead.
-WIFI_RE="${WIFI_RE:-^(8[0-9]{3}[a-z]?s|cfg80211|mac80211|libarc4|rfkill|sunxi[-_]?wlan|bcmdhd|aic8800|xradio)}"
+WIFI_RE="${WIFI_RE:-^(8[0-9][0-9][0-9][a-z]?s|cfg80211|mac80211|libarc4|rfkill|sunxi[-_]?wlan|bcmdhd|aic8800|xradio)}"
 WIFI_ONLY=""
 if [[ -z "${KMODS_KEEP:-}" && -z "${KMODS_ALL:-}" && ( "${DEVICE:-}" == anbernic-rg35xx-h || "${DEVICE:-}" == anbernic-rg34xx-sp ) ]]; then
     WIFI_ONLY=1
