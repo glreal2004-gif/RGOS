@@ -39,10 +39,22 @@ check("Connectivity" in launcher and "SC_CONN" in launcher, "Settings has a Conn
 check("HB_CORES" not in launcher and "SC_CORES" not in launcher and "core_download" not in launcher, "no Core Installer screen")
 with tempfile.TemporaryDirectory() as t:
     exe = t + "/self"
-    subprocess.run(["gcc", "-w", "-DRGOS_SELFTEST", "-I" + str(ROOT / "distributions/RGOS/src/common"), "-o", exe,
-                    str(ROOT / "work/rgos-frontend/launcher.c"), "-lm"], check=True)
+    frontend = (ROOT / "work/rgos-frontend/launcher.c").resolve()
+    wrapper = pathlib.Path(t) / "launcher_selftest.c"
+    # The Wi-Fi self-test writes into a temporary directory, so explicitly mark
+    # SHARE as available in this host-only harness (no device mount is involved).
+    wrapper.write_text(
+        '#define main rgos_launcher_main\n'
+        f'#include "{frontend.as_posix()}"\n'
+        '#undef main\n'
+        'int main(int argc, char **argv) { share_mounted = 1; return rgos_launcher_main(argc, argv); }\n'
+    )
+    subprocess.run(["gcc", "-w", "-DRGOS_SELFTEST", "-I" + str(ROOT / "distributions/RGOS/src/common"),
+                    "-o", exe, str(wrapper), "-lm"], check=True)
     r = subprocess.run([exe, "cores", t + "/share"], capture_output=True, text=True)
     check(r.returncode == 0 and "FAIL" not in r.stdout, "core table self-test")
     r = subprocess.run([exe, "wifi", t + "/wifi"], capture_output=True, text=True)
+    if r.returncode != 0 or "FAIL" in r.stdout:
+        print(r.stdout)
     check(r.returncode == 0 and "FAIL" not in r.stdout, "Wi-Fi self-test")
 sys.exit(1 if bad else 0)
