@@ -70,7 +70,7 @@ int main(void)
     strcpy(ev_name[0], "test pad");
     ev_is_pad[0] = 1;
     int axes[] = {ABS_X, ABS_Y, ABS_RX, ABS_RY};
-    for (size_t i = 0; i < 4; i++) { ev_abs_min[0][axes[i]] = 0; ev_abs_max[0][axes[i]] = 4095; ev_abs_valid[0][axes[i]] = 1; }
+    for (size_t i = 0; i < 4; i++) { ev_abs_min[0][axes[i]] = 0; ev_abs_max[0][axes[i]] = 4095; ev_abs_center[0][axes[i]] = 2048; ev_abs_flat[0][axes[i]] = 0; ev_abs_valid[0][axes[i]] = 1; }
 
     /* buttons keep their code: joydev order SOUTH 0 EAST 1 NORTH 2 WEST 3 TL 4 TR 5 TL2 6 TR2 7 SELECT 8 START 9 */
     key(BTN_SELECT, 1); key(BTN_SELECT, 0);
