@@ -14,8 +14,10 @@ for f in ["config/buildroot/rgos_defconfig", "config/buildroot/rgos_tsps_defconf
 build = (ROOT / "scripts/build.sh").read_text()
 check("emulators" not in build and "libretro.git" not in build, "build.sh builds no cores from source")
 check("stage_cores" in build and "buildbot.libretro.com" in build and "cores-pre" in build, "build.sh downloads the buildbot cores into the payload")
-check("required core" in build and "core staging incomplete" in build and "does not fit" not in build,
-      "build fails instead of silently skipping unavailable or oversized cores")
+core_stage = build.split("stage_cores() {", 1)[1].split("\nbuild_ramdisk()", 1)[0]
+check("required core" in core_stage and "core staging incomplete" in core_stage and
+      'die "the RG OS partition image is $sz B but only $ROOTFS_MAX B fit the partition' in build,
+      "build fails on missing cores and rejects an oversized payload instead of silently skipping cores")
 launcher0 = (ROOT / "work/rgos-frontend/launcher.c").read_text()
 check("cores_preinstall" in launcher0 and "/cores-pre/" in launcher0 and ".preinstalled" in launcher0, "launcher preinstalls the payload's cores once")
 launcher = (ROOT / "work/rgos-frontend/launcher.c").read_text()
