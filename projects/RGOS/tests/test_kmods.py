@@ -10,6 +10,13 @@ import knulli_tool as kt
 MIB = 1 << 20
 fails = 0
 
+# H700 module harvesting must avoid Bash parameter-expansion brace parsing in the
+# default regex. The real workflow additionally verifies that 8821cs.ko is extracted.
+grab_script = open(os.path.join(ROOT, "tools", "grab_kmods.sh")).read()
+check('WIFI_RE="${WIFI_RE:-^(8[0-9][0-9][0-9][a-z]?s|' in grab_script and
+      'WIFI_RE="${WIFI_RE:-^(8[0-9]{3}' not in grab_script,
+      "H700 Wi-Fi module filter uses safe digit classes (not Bash-expanded {3})")
+
 def check(ok, msg):
     global fails
     print(("ok   : " if ok else "FAIL : ") + msg); fails += not ok
