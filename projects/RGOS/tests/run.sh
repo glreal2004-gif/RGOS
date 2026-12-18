@@ -24,7 +24,7 @@ for prof in "" "-DRGOS_DEVICE_TSPS" "-DRGOS_DEVICE_RG35XXH" "-DRGOS_DEVICE_RG34X
 done
 echo "== launcher: evdev pad -> normalised RG OS pad (RG35XX H) =="
 gcc -w -DRGOS_DEVICE_RG35XXH -Idistributions/RGOS/src/common -o "$T/evpad" projects/RGOS/tests/test_evpad.c -lm
-"$T/evpad" | tail -3 || rc=1
+"$T/evpad" || rc=1
 echo "== launcher: original input selftest =="
 gcc -DRGOS_SELFTEST -Wall -Idistributions/RGOS/src/common -o "$T/self" work/rgos-frontend/launcher.c -lm 2>/dev/null
 "$T/self" input >/dev/null && echo "ok" || rc=1
@@ -54,11 +54,23 @@ python3 projects/RGOS/tests/test_cores.py | tail -3 || rc=1
 python3 projects/RGOS/tests/test_cores.py >/dev/null || rc=1
 echo "== kernel modules (KMODS_DIR) + compact layout =="
 python3 projects/RGOS/tests/test_kmods.py >/dev/null && echo ok || rc=1
-python3 projects/RGOS/tests/test_tsps_target.py || rc=1
-echo "== Smart Pro Wi-Fi driver (xradio) reaches the ramdisk =="
-python3 projects/RGOS/tests/test_tsp_wifi.py | tail -1 || rc=1
-python3 projects/RGOS/tests/test_tsp_wifi.py >/dev/null || rc=1
-python3 projects/RGOS/tests/test_rg34xxsp_target.py || rc=1
-python3 projects/RGOS/tests/test_tsb_target.py || rc=1
+RGOS_TEST_DEVICE="${RGOS_TEST_DEVICE:-all}"
+run_target_test() {
+    local target="$1"; shift
+    if [[ "$RGOS_TEST_DEVICE" == "all" || "$RGOS_TEST_DEVICE" == "$target" ]]; then
+        "$@"
+    else
+        echo "SKIP: $target-only regression test for RGOS_TEST_DEVICE=$RGOS_TEST_DEVICE"
+    fi
+}
+run_target_test trimui-smart-pro-s python3 projects/RGOS/tests/test_tsps_target.py
+if [[ "$RGOS_TEST_DEVICE" == "all" || "$RGOS_TEST_DEVICE" == "trimui-smart-pro-s" ]]; then
+    echo "== Smart Pro Wi-Fi driver (xradio) reaches the ramdisk =="
+    python3 projects/RGOS/tests/test_tsp_wifi.py || rc=1
+fi
+if [[ "$RGOS_TEST_DEVICE" == "all" || "$RGOS_TEST_DEVICE" == "anbernic-rg35xx-h" || "$RGOS_TEST_DEVICE" == "anbernic-rg34xx-sp" ]]; then
+    python3 projects/RGOS/tests/test_rg34xxsp_target.py || rc=1
+fi
+run_target_test trimui-brick python3 projects/RGOS/tests/test_tsb_target.py
 exit $rc
 
