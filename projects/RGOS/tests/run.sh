@@ -4,7 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 python3 projects/RGOS/tests/test_ramdisk_symlinks.py
 python3 projects/RGOS/tests/test_boot_logs.py
-python3 projects/RGOS/tests/test_gpu.py
+if [[ -f tools/grab_gpu.py ]]; then
+    python3 projects/RGOS/tests/test_gpu.py
+else
+    echo "SKIP: optional PowerVR GPU extraction tests (tools/grab_gpu.py absent; GPU_DIR is not used on H700)"
+fi
 python3 projects/RGOS/tests/test_updater.py
 bash scripts/fetch-frontend.sh work/rgos-frontend   # launcher tests run against the rgos-frontend repo
 echo "== RG OS squashfs/ext4 partition + stage-1 loader =="
