@@ -158,6 +158,8 @@ jobs:
 
       - name: Build
         run: bash ./scripts/build.sh
+      - name: Validate RG35XX-H image, boot chain and kernel modules
+        run: python3 tools/validate_rg35xxh_artifact.py --out-dir out --kmods-dir kmods
 
       - name: Save incremental build cache
         if: ${{ !cancelled() }}
