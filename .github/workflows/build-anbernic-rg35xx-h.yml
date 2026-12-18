@@ -58,6 +58,8 @@ jobs:
     timeout-minutes: 360
     env:
       DEVICE: anbernic-rg35xx-h
+      RGOS_TEST_DEVICE: anbernic-rg35xx-h
+      FRONTEND_REF: 68fa390ba883d6c9e78235f6b324d979c7b9e119
       BOOT_FS: ${{ inputs.boot_fs || 'raw' }}
       BOOT_MMC: ${{ inputs.boot_mmc || '0' }}
       KNULLI_TAG: ${{ inputs.knulli_tag || '20260511' }}
