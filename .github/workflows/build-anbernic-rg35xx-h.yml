@@ -126,6 +126,9 @@ jobs:
           restore-keys: |
             build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-
 
+      - name: Run host regression tests
+        run: make test
+
       - name: Build
         run: bash ./scripts/build.sh
 
