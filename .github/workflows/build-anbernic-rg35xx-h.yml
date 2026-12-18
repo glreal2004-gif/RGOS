@@ -76,9 +76,238 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential patch perl rsync wget cpio unzip bc file xz-utils python3 git curl squashfs-tools
 
-      - name: Grab KNULLI kernel modules
+      - name: Restore KNULLI kernel module cache
+        id: kmods-cache
         if: inputs.kmods != 'no'
+        uses: actions/cache/restore@v4
+        with:
+          path: kmods
+          key: knulli-kmods-${{ env.DEVICE }}-${{ env.KNULLI_TAG }}-${{ env.KNULLI_CODENAME }}-v1
+
+      - name: Validate cached KNULLI kernel modules
+        if: inputs.kmods != 'no' && steps.kmods-cache.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          test -s kmods/8821cs.ko
+          test -s kmods/modules.order
+          grep -Eq '(^|/)8821cs\\.ko
+          set -euo pipefail
+          img="$RUNNER_TEMP/knulli.img"
+          compressed="$RUNNER_TEMP/knulli.img.gz"
+          trap 'rm -f "$img" "$compressed"' EXIT
+          soc=h700
+          # Knulli's release asset uses "rg35xx-h", not the RGOS device id.
+          url="https://github.com/knulli-cfw/knulli-linux/releases/download/${KNULLI_TAG}/knulli-${soc}-rg35xx-h-${KNULLI_CODENAME}-${KNULLI_TAG}.img.gz"
+          df -h / | tail -1
+          python3 -I tools/knulli_tool.py download --url "$url" --output "$compressed"
+          gzip -dc "$compressed" > "$img"
+          ls -l "$img"
+          sudo DEBUG=1 DEVICE="$DEVICE" bash tools/grab_kmods.sh "$img" "$PWD/kmods"
+          sudo chown -R "$(id -u):$(id -g)" kmods
+          test -s kmods/8821cs.ko
+          test -s kmods/modules.order
+          grep -Eq '(^|/)8821cs\\.ko
+        if: env.KMODS_DIR != ''
         continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: knulli-kmods-anbernic-rg35xx-h
+          path: kmods/
+          retention-days: 14
+
+      - name: Cache Buildroot downloads
+        uses: actions/cache@v4
+        with:
+          path: work/dl
+          key: buildroot-dl-${{ env.BUILDROOT_VERSION }}-${{ hashFiles('config/buildroot/*', 'packages/rgos/**', 'projects/RGOS/buildroot/**') }}
+          restore-keys: |
+            buildroot-dl-${{ env.BUILDROOT_VERSION }}-
+
+      # Incremental build: Buildroot's output tree and the synced sources are restored from the most recent
+      # run for this device + Buildroot version, so only changed packages/files are rebuilt. scripts/build.sh
+      # discards the restored output itself when the defconfig, device profile or checkout path changed.
+      - name: Restore incremental build cache
+        if: ${{ env.FULL_REBUILD != '1' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            work/br-out
+            work/retroarch-src
+            work/rgos-frontend
+          key: build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-
+
+      - name: Run host regression tests
+        run: make test
+
+      - name: Build
+        run: bash ./scripts/build.sh
+
+      - name: Save incremental build cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            work/br-out
+            work/retroarch-src
+            work/rgos-frontend
+          key: build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: RGOS-anbernic-rg35xx-h-${{ env.BOOT_FS }}-mmc${{ env.BOOT_MMC }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+ kmods/modules.order
+          echo "KMODS_DIR=$PWD/kmods" >> "$GITHUB_ENV"
+
+      - name: Grab KNULLI kernel modules
+        if: inputs.kmods != 'no' && steps.kmods-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          img="$RUNNER_TEMP/knulli.img"
+          compressed="$RUNNER_TEMP/knulli.img.gz"
+          trap 'rm -f "$img" "$compressed"' EXIT
+          soc=h700
+          # Knulli's release asset uses "rg35xx-h", not the RGOS device id.
+          url="https://github.com/knulli-cfw/knulli-linux/releases/download/${KNULLI_TAG}/knulli-${soc}-rg35xx-h-${KNULLI_CODENAME}-${KNULLI_TAG}.img.gz"
+          df -h / | tail -1
+          python3 -I tools/knulli_tool.py download --url "$url" --output "$compressed"
+          gzip -dc "$compressed" > "$img"
+          ls -l "$img"
+          sudo DEBUG=1 DEVICE="$DEVICE" bash tools/grab_kmods.sh "$img" "$PWD/kmods"
+          sudo chown -R "$(id -u):$(id -g)" kmods
+          test -f kmods/8821cs.ko || echo "::warning::no 8821cs.ko grabbed from the Knulli image: Wi-Fi will be unavailable"
+          echo "KMODS_DIR=$PWD/kmods" >> "$GITHUB_ENV"
+
+      - name: Upload the grabbed kernel modules
+        if: env.KMODS_DIR != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: knulli-kmods-anbernic-rg35xx-h
+          path: kmods/
+          retention-days: 14
+
+      - name: Cache Buildroot downloads
+        uses: actions/cache@v4
+        with:
+          path: work/dl
+          key: buildroot-dl-${{ env.BUILDROOT_VERSION }}-${{ hashFiles('config/buildroot/*', 'packages/rgos/**', 'projects/RGOS/buildroot/**') }}
+          restore-keys: |
+            buildroot-dl-${{ env.BUILDROOT_VERSION }}-
+
+      # Incremental build: Buildroot's output tree and the synced sources are restored from the most recent
+      # run for this device + Buildroot version, so only changed packages/files are rebuilt. scripts/build.sh
+      # discards the restored output itself when the defconfig, device profile or checkout path changed.
+      - name: Restore incremental build cache
+        if: ${{ env.FULL_REBUILD != '1' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            work/br-out
+            work/retroarch-src
+            work/rgos-frontend
+          key: build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-
+
+      - name: Run host regression tests
+        run: make test
+
+      - name: Build
+        run: bash ./scripts/build.sh
+
+      - name: Save incremental build cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            work/br-out
+            work/retroarch-src
+            work/rgos-frontend
+          key: build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: RGOS-anbernic-rg35xx-h-${{ env.BOOT_FS }}-mmc${{ env.BOOT_MMC }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+ kmods/modules.order
+          echo "KMODS_DIR=$PWD/kmods" >> "$GITHUB_ENV"
+
+      - name: Save KNULLI kernel module cache
+        if: inputs.kmods != 'no' && steps.kmods-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: kmods
+          key: knulli-kmods-${{ env.DEVICE }}-${{ env.KNULLI_TAG }}-${{ env.KNULLI_CODENAME }}-v1
+
+      - name: Upload the grabbed kernel modules
+        if: env.KMODS_DIR != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: knulli-kmods-anbernic-rg35xx-h
+          path: kmods/
+          retention-days: 14
+
+      - name: Cache Buildroot downloads
+        uses: actions/cache@v4
+        with:
+          path: work/dl
+          key: buildroot-dl-${{ env.BUILDROOT_VERSION }}-${{ hashFiles('config/buildroot/*', 'packages/rgos/**', 'projects/RGOS/buildroot/**') }}
+          restore-keys: |
+            buildroot-dl-${{ env.BUILDROOT_VERSION }}-
+
+      # Incremental build: Buildroot's output tree and the synced sources are restored from the most recent
+      # run for this device + Buildroot version, so only changed packages/files are rebuilt. scripts/build.sh
+      # discards the restored output itself when the defconfig, device profile or checkout path changed.
+      - name: Restore incremental build cache
+        if: ${{ env.FULL_REBUILD != '1' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            work/br-out
+            work/retroarch-src
+            work/rgos-frontend
+          key: build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-
+
+      - name: Run host regression tests
+        run: make test
+
+      - name: Build
+        run: bash ./scripts/build.sh
+
+      - name: Save incremental build cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            work/br-out
+            work/retroarch-src
+            work/rgos-frontend
+          key: build-${{ env.DEVICE }}-${{ env.BUILDROOT_VERSION }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: RGOS-anbernic-rg35xx-h-${{ env.BOOT_FS }}-mmc${{ env.BOOT_MMC }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+ kmods/modules.order
+          echo "KMODS_DIR=$PWD/kmods" >> "$GITHUB_ENV"
+
+      - name: Grab KNULLI kernel modules
+        if: inputs.kmods != 'no' && steps.kmods-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           img="$RUNNER_TEMP/knulli.img"
