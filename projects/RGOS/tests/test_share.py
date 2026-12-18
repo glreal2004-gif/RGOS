@@ -33,7 +33,10 @@ def build_gpt(img, parts, old_end):
         struct.pack_into("<I", g, 16, zlib.crc32(bytes(g[:92])) & 0xFFFFFFFF)
         return bytes(g)
 
-    img.seek(446 + 4); img.write(b"\xee")
+    pmbr = bytearray(16)
+    pmbr[4] = 0xEE
+    struct.pack_into("<II", pmbr, 8, 1, min(tsec - 1, 0xFFFFFFFF))
+    img.seek(446); img.write(pmbr)
     img.seek(510); img.write(b"\x55\xaa")
     img.seek(SEC); img.write(header(1, tsec - 1, 2))
     img.seek(2 * SEC); img.write(bytes(arr))
@@ -43,6 +46,13 @@ def build_gpt(img, parts, old_end):
 
 def read_parts(path):
     with open(path, "rb") as f:
+        f.seek(0); pmbr = f.read(SEC)
+        assert pmbr[510:512] == b"\x55\xaa", "protective MBR signature"
+        total = os.path.getsize(path) // SEC
+        pe = next((pmbr[446 + 16 * i:446 + 16 * (i + 1)] for i in range(4)
+                   if pmbr[446 + 16 * i + 4] == 0xEE), None)
+        assert pe is not None, "protective MBR entry missing"
+        assert struct.unpack_from("<II", pe, 8) == (1, min(total - 1, 0xFFFFFFFF)), "protective MBR does not cover the full card"
         f.seek(SEC); h = f.read(SEC)
         assert h[:8] == b"EFI PART", "no GPT"
         hs = struct.unpack_from("<I", h, 12)[0]
@@ -162,6 +172,12 @@ def main():
                ("boot-resource", 72 * MIB, 5120 * MIB), ("userdata", 5192 * MIB, 512 * MIB)]
     img = f"{d}/h700.img"
     make(img, h_parts, 8192, 5704)
+    # Match the real short .img written to a larger card: no secondary GPT is present at KNULLI's old end.
+    payload_marker = b"hsqsRGOS-H700-payload"
+    old_total = 5704 * MIB // SEC
+    with open(img, "r+b") as f:
+        f.seek(72 * MIB); f.write(payload_marker)
+        f.seek((old_total - 33) * SEC); f.write(bytes(33 * SEC))
     rc, out = run_share(bin_, img)
     check(rc == 0 and "done" in out, f"H700 layout: first-boot partition setup finishes (rc={rc})")
     if rc == 0:
@@ -169,6 +185,9 @@ def main():
         check(parts["boot"] == (36 * MIB // SEC, 56 * MIB // SEC - 1), "H700 layout: boot untouched")
         check(parts["env"] == (56 * MIB // SEC, 72 * MIB // SEC - 1), "H700 layout: env untouched")
         br, ud = parts["boot-resource"], parts["userdata"]
+        with open(img, "rb") as f:
+            f.seek(72 * MIB); payload_ok = f.read(len(payload_marker)) == payload_marker
+        check(payload_ok, "H700 layout: RGOS payload remains intact after first-boot resize")
         check(br[0] == 72 * MIB // SEC and br[1] - br[0] + 1 == 262144,
               "H700 layout: boot-resource retains the 128 MiB RGOS payload")
         check(ud[0] == 200 * MIB // SEC and ud[1] - ud[0] + 1 == 32768,

@@ -322,6 +322,21 @@ static int share_do(int fd, int test, const char *devpath)
     if (hsz < 92 || hsz > SEC) SKIP("odd GPT header size, skipping");
     memcpy(tmp, hdr, hsz); memset(tmp + 16, 0, 4);
     if (crc32(tmp, hsz) != g32(hdr + 16) || g64(hdr + 24) != 1) SKIP("GPT header is not valid, skipping");
+
+    /* The shipped image is a prefix of KNULLI's original disk. On a larger SD card, the GPT
+     * is expanded to the real device end below; keep the protective MBR's 0xEE extent in sync. */
+    uint8_t mbr[SEC];
+    if (rd(fd, 0, mbr, SEC)) { LOG("cannot read the protective MBR"); return -1; }
+    if (mbr[510] != 0x55 || mbr[511] != 0xAA) SKIP("protective MBR signature missing, skipping");
+    int pmbr_off = -1;
+    for (int i = 0; i < 4; i++) {
+        int off = 446 + 16 * i;
+        if (mbr[off + 4] == 0xEE) { pmbr_off = off; break; }
+    }
+    if (pmbr_off < 0) SKIP("protective MBR entry missing, skipping");
+    p32(mbr + pmbr_off + 8, 1);
+    p32(mbr + pmbr_off + 12, last > UINT32_MAX ? UINT32_MAX : (uint32_t)last);
+
     uint64_t elba = g64(hdr + 72);
     uint32_t nent = g32(hdr + 80), esz = g32(hdr + 84);
     if (esz != 128 || nent == 0 || nent > 128 || nent % 4) SKIP("unexpected GPT entry array, skipping");
@@ -425,6 +440,14 @@ static int share_do(int fd, int test, const char *devpath)
     memcpy(bh, hdr, SEC);
     p64(bh + 24, last); p64(bh + 32, 1); p64(bh + 72, last - nec);
     p32(bh + 16, 0); p32(bh + 16, crc32(bh, hsz));
+
+    /* Write the protective MBR before committing SHARE to the GPT. If power is lost here,
+     * the old GPT still has no SHARE entry, so the next boot retries this setup. */
+    if (wr(fd, 0, mbr, SEC) || fsync(fd)) {
+        LOG("updating protective MBR failed: %s", strerror(errno));
+        free(ent);
+        return -1;
+    }
 
     if (wr(fd, (last - nec) * SEC, ent, elen) || wr(fd, last * SEC, bh, SEC) || fsync(fd) ||
         wr(fd, elba * SEC, ent, elen) || fsync(fd) ||
