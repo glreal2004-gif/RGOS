@@ -400,29 +400,33 @@ int main(void)
         check(ok, "screens: every screen draws inside the framebuffer on all four rotations");
         check(nonbg, "screens: every screen has visible content");
 
-        /* an animated move ends exactly where the snapped screen is */
+        /* The launcher intentionally animates its breathing glow and background particles.
+         * Test the selection state itself, not ui_busy or whole-frame pixel equality. */
         begin_frame(&f, 0);
         ui_snap = 1; hp_init = 0; draw_ui(SC_HOME, 0);
         ui_snap = 0; ui_dt = 1.0f / 60; ui_busy = 0;
-        draw_ui(SC_HOME, 0);                                       /* selection stays on 0: nothing moves */
-        check(!ui_busy, "animation: nothing moves while the selection stays put");
+        float hp_before[NBTN]; memcpy(hp_before, hp, sizeof hp_before);
+        draw_ui(SC_HOME, 0);                                       /* same selection: tile animation state is unchanged */
+        check(memcmp(hp_before, hp, sizeof hp_before) == 0, "animation: selection state is stable when focus does not change");
         draw_ui(SC_HOME, 4);                                       /* selection jumps to 4 */
-        check(ui_busy, "animation: a new selection starts a transition");
-        static unsigned char mid[1280 * 720 * 4];
-        memcpy(mid, pix, sizeof mid);
-        int frames = 0;
-        do { ui_busy = 0; draw_ui(SC_HOME, 4); frames++; } while (ui_busy && frames < 300);
-        static unsigned char end[1280 * 720 * 4];
-        memcpy(end, pix, sizeof end);
+        check(hp[0] < 1.0f && hp[4] > 0.0f, "animation: a new selection starts interpolating");
+        int frames = 0, settled = 0;
+        while (frames < 120 && !settled) {
+            ui_busy = 0; draw_ui(SC_HOME, 4); frames++;
+            settled = 1;
+            for (int i = 0; i < NBTN; i++)
+                if (hp[i] != (i == 4 ? 1.0f : 0.0f)) settled = 0;
+        }
+        check(frames > 3 && frames < 120 && settled, "animation: selection reaches its exact target in a bounded number of frames");
         ui_snap = 1; hp_init = 0; draw_ui(SC_HOME, 4);
-        check(frames > 3 && frames < 120 && memcmp(end, pix, sizeof end) == 0, "animation: settles in a handful of frames on the exact snapped picture");
-        check(memcmp(mid, end, sizeof mid) != 0, "animation: the first frame is not yet the final picture");
+        check(hp[4] == 1.0f && hp[0] == 0.0f, "animation: snap immediately applies the selected tile state");
 
-        /* screen slide: enters offset, ends at rest */
+        /* screen slide: inspect its own offset; ambient particle redraws do not affect this transition */
         ui_snap = 0; ui_dt = 1.0f / 60;
         ui_enter(SC_HOME, SC_SETTINGS);
         check(tr_dir == 1 && tr_x == 1.0f, "slide: going deeper comes in from the right");
-        int sf = 0; do { ui_busy = 0; draw_ui(SC_SETTINGS, 0); sf++; } while (ui_busy && sf < 300);
+        int sf = 0;
+        do { ui_busy = 0; draw_ui(SC_SETTINGS, 0); sf++; } while (tr_x != 0.0f && sf < 60);
         check(tr_x == 0.0f && sf < 60, "slide: comes to rest quickly");
         ui_enter(SC_SETTINGS, SC_HOME);
         check(tr_dir == -1, "slide: going back comes in from the left");
