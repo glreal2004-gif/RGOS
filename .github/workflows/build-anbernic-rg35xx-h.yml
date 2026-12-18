@@ -82,7 +82,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: kmods
-          key: knulli-kmods-${{ env.DEVICE }}-${{ env.KNULLI_TAG }}-${{ env.KNULLI_CODENAME }}-v1
+          key: knulli-kmods-${{ env.DEVICE }}-${{ env.KNULLI_TAG }}-${{ env.KNULLI_CODENAME }}-v2
 
       - name: Validate cached KNULLI kernel modules
         if: inputs.kmods != 'no' && steps.kmods-cache.outputs.cache-hit == 'true'
@@ -90,7 +90,7 @@ jobs:
           set -euo pipefail
           test -s kmods/8821cs.ko
           test -s kmods/modules.order
-          grep -Fqx 'kernel/drivers/net/wireless/rtl8821cs/8821cs.ko' kmods/modules.order
+          grep -Fqx '8821cs.ko' kmods/modules.order
           echo "KMODS_DIR=$PWD/kmods" >> "$GITHUB_ENV"
 
       - name: Grab KNULLI kernel modules
@@ -111,7 +111,7 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" kmods
           test -s kmods/8821cs.ko
           test -s kmods/modules.order
-          grep -Fqx 'kernel/drivers/net/wireless/rtl8821cs/8821cs.ko' kmods/modules.order
+          grep -Fqx '8821cs.ko' kmods/modules.order
           echo "KMODS_DIR=$PWD/kmods" >> "$GITHUB_ENV"
 
       - name: Save KNULLI kernel module cache
@@ -119,7 +119,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: kmods
-          key: knulli-kmods-${{ env.DEVICE }}-${{ env.KNULLI_TAG }}-${{ env.KNULLI_CODENAME }}-v1
+          key: knulli-kmods-${{ env.DEVICE }}-${{ env.KNULLI_TAG }}-${{ env.KNULLI_CODENAME }}-v2
 
       - name: Upload the grabbed kernel modules
         if: env.KMODS_DIR != ''
