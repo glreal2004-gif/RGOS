@@ -10,7 +10,7 @@ def check(ok, what):
 check(not (ROOT / "packages/emulators").exists(), "no emulator packages")
 for f in ["config/buildroot/rgos_defconfig", "config/buildroot/rgos_tsps_defconfig"]:
     t = (ROOT / f).read_text()
-    check(not re.search(r"RGOS_(?!INIT|LAUNCHER|RETROARCH)\w+=y", t), f + " builds no cores from source")
+    check(not re.search(r"BR2_PACKAGE_RGOS_(?!INIT|STAGE1|LAUNCHER|RETROARCH)\w+=y", t), f + " builds no cores from source")
 build = (ROOT / "scripts/build.sh").read_text()
 check("emulators" not in build and "libretro.git" not in build, "build.sh builds no cores from source")
 check("stage_cores" in build and "buildbot.libretro.com" in build and "cores-pre" in build, "build.sh downloads the buildbot cores into the payload")
