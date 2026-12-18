@@ -1,6 +1,9 @@
 name: Build RGOS - Anbernic RG35XX H
 
 on:
+  push:
+    branches:
+      - rg35xxh-arkos-port-lab
   workflow_dispatch:
     inputs:
       boot_fs:
