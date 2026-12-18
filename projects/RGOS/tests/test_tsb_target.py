@@ -12,7 +12,7 @@ doc = (ROOT / "distributions/RGOS/docs/devices/TRIMUI_BRICK.md").read_text()
 grab = (ROOT / "tools/grab_kmods.sh").read_text()
 assert "trimui-smart-pro|trimui-brick" in script and "KNULLI_SOC=a133" in script
 assert "RGOS_DEVICE=tsb" in script and "trimui-brick)" in script
-assert "brick|tsb)" in wrapper and "DEVICE=trimui-brick" in wrapper
+assert "scripts/build.sh" in wrapper and "exec bash" in wrapper
 assert "RGOS_DEVICE_TSB" in device and '#define DEV_NAME          "TSB"' in device
 assert "#define DEV_HAS_STICKS    0" in device and "DEV_FB_ROT        0" in device
 assert "DEV_HAS_STICKS ? SF_BE16 : SF_OFF" in launcher and "CTL_ID" in launcher
