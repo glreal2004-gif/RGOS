@@ -293,7 +293,7 @@ int main(void)
             check(hl_move(2, -1) == 2 && hl_move(NBTN + 1, 1) == NBTN + 1, "home layout: moving past either end does nothing");
             hl_move(1, 1);
             check(home_cols == 4, "home layout: L/R change the buttons per row");
-            hl_move(0, 1);
+            hl_move(1, 1);
             check(home_cols == 2, "home layout: buttons per row wraps 4 -> 2");
             hl_toggle(1);
             check(home_cols == 3, "home layout: A cycles the buttons per row");
@@ -306,7 +306,7 @@ int main(void)
             check(home_cols == 3 && home_order[0] == HB_GAMES && !(home_hidden >> HB_SETTINGS & 1) && hv_n == 1, "home layout: bad values ignored, Settings never hidden even with every bit set");
             hl_toggle(NBTN + 2);
             check(home_cols == 3 && home_hidden == 0 && hv_n == NBTN && home_order[0] == HB_GAMES, "home layout: reset restores the default");
-            { struct row rw; memset(&rw, 0, sizeof rw); hl_row(0, &rw); check(!strcmp(rw.label, "Buttons per row") && !strcmp(rw.value, "3"), "home layout: first row shows the buttons per row"); }
+            { struct row rw; memset(&rw, 0, sizeof rw); hl_row(1, &rw); check(!strcmp(rw.label, "Buttons per row") && !strcmp(rw.value, "3"), "home layout: first row shows the buttons per row"); }
             { struct row rw; memset(&rw, 0, sizeof rw); cust_row(1, &rw); check(!strcmp(rw.label, "Home layout"), "settings: Customizability has a Home layout entry"); }
             unlink(f);
         }
