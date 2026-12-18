@@ -63,7 +63,7 @@ run_target_test() {
         echo "SKIP: $target-only regression test for RGOS_TEST_DEVICE=$RGOS_TEST_DEVICE"
     fi
 }
-run_target_test trimui-smart-pro-s python3 projects/RGOS/tests/test_tsps_target.py
+run_target_test trimui-smart-pro-s python3 projects/RGOS/tests/test_tsps_target.py || rc=1
 if [[ "$RGOS_TEST_DEVICE" == "all" || "$RGOS_TEST_DEVICE" == "trimui-smart-pro-s" ]]; then
     echo "== Smart Pro Wi-Fi driver (xradio) reaches the ramdisk =="
     python3 projects/RGOS/tests/test_tsp_wifi.py || rc=1
@@ -71,6 +71,6 @@ fi
 if [[ "$RGOS_TEST_DEVICE" == "all" || "$RGOS_TEST_DEVICE" == "anbernic-rg35xx-h" || "$RGOS_TEST_DEVICE" == "anbernic-rg34xx-sp" ]]; then
     python3 projects/RGOS/tests/test_rg34xxsp_target.py || rc=1
 fi
-run_target_test trimui-brick python3 projects/RGOS/tests/test_tsb_target.py
+run_target_test trimui-brick python3 projects/RGOS/tests/test_tsb_target.py || rc=1
 exit $rc
 
