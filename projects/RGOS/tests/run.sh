@@ -47,13 +47,23 @@ gcc -Wall -I"$T" -o "$T/gfx_t" "$T/gfx/drivers/rgos_gfx.c" projects/RGOS/tests/t
     -Wl,--wrap=open,--wrap=close,--wrap=mmap,--wrap=ioctl -w 2>&1 | head -20
 "$T/gfx_t" || rc=1
 echo "== share.c: first-boot SHARE partition (S + A133 layouts) =="
-python3 projects/RGOS/tests/test_share.py | tail -4 || rc=1
-python3 projects/RGOS/tests/test_share.py >/dev/null || rc=1
+if python3 projects/RGOS/tests/test_share.py >"$T/share.out"; then
+    tail -4 "$T/share.out"
+else
+    cat "$T/share.out"; rc=1
+fi
 echo "== cores (preinstalled from the payload, no installer screen) =="
-python3 projects/RGOS/tests/test_cores.py | tail -3 || rc=1
-python3 projects/RGOS/tests/test_cores.py >/dev/null || rc=1
+if python3 projects/RGOS/tests/test_cores.py >"$T/cores.out"; then
+    tail -3 "$T/cores.out"
+else
+    cat "$T/cores.out"; rc=1
+fi
 echo "== kernel modules (KMODS_DIR) + compact layout =="
-python3 projects/RGOS/tests/test_kmods.py >/dev/null && echo ok || rc=1
+if python3 projects/RGOS/tests/test_kmods.py >"$T/kmods.out"; then
+    tail -8 "$T/kmods.out"
+else
+    cat "$T/kmods.out"; rc=1
+fi
 RGOS_TEST_DEVICE="${RGOS_TEST_DEVICE:-all}"
 run_target_test() {
     local target="$1"; shift
