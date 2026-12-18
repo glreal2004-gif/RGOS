@@ -154,6 +154,33 @@ def main():
         check(br == (52 * MIB // SEC, 181 * MIB // SEC - 1), "RGOS TSP layout: a 129 MiB payload partition is not cut back to 128 MiB")
         check("SHARE" in parts and parts["SHARE"][0] > br[1], "RGOS TSP layout: SHARE behind boot-resource")
 
+    # --- Anbernic RG35XX H / H700 stock KNULLI layout: compact prefix image, then first boot expands GPT ---
+    # The downloaded .img.gz is intentionally only the prefix through the RGOS payload. Its primary GPT
+    # still describes KNULLI's original multi-GiB boot-resource/userdata partitions; share.c must use the
+    # actual SD-card size, shrink those partitions, create SHARE, and place the backup GPT at card end.
+    h_parts = [("boot", 36 * MIB, 20 * MIB), ("env", 56 * MIB, 16 * MIB),
+               ("boot-resource", 72 * MIB, 5120 * MIB), ("userdata", 5192 * MIB, 512 * MIB)]
+    img = f"{d}/h700.img"
+    make(img, h_parts, 8192, 5704)
+    rc, out = run_share(bin_, img)
+    check(rc == 0 and "done" in out, f"H700 layout: first-boot partition setup finishes (rc={rc})")
+    if rc == 0:
+        parts, alt, lastu = read_parts(img)
+        check(parts["boot"] == (36 * MIB // SEC, 56 * MIB // SEC - 1), "H700 layout: boot untouched")
+        check(parts["env"] == (56 * MIB // SEC, 72 * MIB // SEC - 1), "H700 layout: env untouched")
+        br, ud = parts["boot-resource"], parts["userdata"]
+        check(br[0] == 72 * MIB // SEC and br[1] - br[0] + 1 == 262144,
+              "H700 layout: boot-resource retains the 128 MiB RGOS payload")
+        check(ud[0] == 200 * MIB // SEC and ud[1] - ud[0] + 1 == 32768,
+              "H700 layout: unused userdata is moved and shrunk to 16 MiB")
+        sh = parts.get("SHARE")
+        check(sh is not None and sh[0] == 216 * MIB // SEC, "H700 layout: SHARE starts after the resized system partitions")
+        check(alt == 8192 * MIB // SEC - 1, "H700 layout: backup GPT is written at the real SD-card end")
+        if sh:
+            check(sh[1] <= lastu and (lastu - sh[1]) < 4096, "H700 layout: SHARE uses the remaining card capacity")
+            exfat_ok(img, sh[0], sh[1] - sh[0] + 1)
+            check(True, "H700 layout: exFAT SHARE boot region is valid")
+
     # --- must refuse ---
     img = f"{d}/x.img"
     make(img, s_parts + [("weird", 107 * MIB, MIB)], 1024, 109)
