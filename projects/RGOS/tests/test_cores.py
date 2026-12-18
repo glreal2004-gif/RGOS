@@ -31,8 +31,8 @@ check('"PICO-8", "pico8", "retro8_libretro.so"' in launcher and
       "PICO-8 uses the available Retro8 buildbot package instead of the missing FAKE-08 package")
 systems_block = launcher.split("static const struct sysdef SYSTEMS[] = {", 1)[1].split("};", 1)[0]
 cores_block = launcher.split("static const struct coredef CORES[] = {", 1)[1].split("};", 1)[0]
-system_cores = set(re.findall(r'"([a-z0-9_]+_libretro\\.so)"', systems_block))
-listed_cores = set(re.findall(r'"([a-z0-9_]+_libretro\\.so)"', cores_block))
+system_cores = set(re.findall(r'"([a-z0-9_]+_libretro\.so)"', systems_block))
+listed_cores = set(re.findall(r'"([a-z0-9_]+_libretro\.so)"', cores_block))
 check(system_cores <= listed_cores, "every system's selected core is included in the preinstall list")
 for f in ["config/buildroot/rgos_defconfig", "config/buildroot/rgos_tsps_defconfig"]:
     t = (ROOT / f).read_text()
