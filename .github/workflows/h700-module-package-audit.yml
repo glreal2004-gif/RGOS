@@ -1,0 +1,57 @@
+name: Inspect current H700 stock modification driver package
+
+on:
+  push:
+    branches:
+      - arkos-h700-research-audit
+    paths:
+      - .github/workflows/h700-module-package-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install inspection tools
+        run: sudo apt-get update && sudo apt-get install -y unzip kmod file binutils
+      - name: Download and inspect module package
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p module report
+          curl -fL --retry 3 'https://raw.githubusercontent.com/cbepx-me/Anbernic-H700-RG-xx-StockOS-Modification/main/Modified_System_Online_Upgrade/upgrade/module.zip' -o module/module.zip
+          sha256sum module/module.zip | tee report/module-zip-sha256.txt
+          unzip -l module/module.zip | tee report/module-zip-list.txt
+          unzip -q module/module.zip -d module/unpacked
+          find module/unpacked -type f -name '*.ko' -print | sort > report/modules.txt
+          while IFS= read -r f; do
+            echo "===== $f ====="
+            modinfo -F vermagic "$f" 2>/dev/null || true
+            modinfo -F srcversion "$f" 2>/dev/null || true
+            modinfo -F depends "$f" 2>/dev/null || true
+            sha256sum "$f"
+          done < report/modules.txt > report/module-metadata.txt
+          find module/unpacked -type f \( -iname '*mali*' -o -iname '*EGL*' -o -iname '*GLES*' -o -iname '*SDL*' -o -iname '*firmware*' \) -printf '%p\t%s bytes\n' | sort > report/gpu-and-firmware-files.txt
+          find module/unpacked -type f -printf '%p\t%s bytes\n' | sort > report/all-files.txt
+      - name: Publish report
+        if: always()
+        run: |
+          {
+            echo '# H700 module package audit'
+            for f in report/*.txt; do
+              [ -s "$f" ] || continue
+              echo
+              echo "## $f"
+              cat "$f"
+            done
+          } > report/REPORT.md
+          cat report/REPORT.md
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h700-module-package-audit
+          path: report/
+          retention-days: 14
