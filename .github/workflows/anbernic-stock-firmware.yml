@@ -1,0 +1,46 @@
+name: Retrieve official RG35XX-H stock firmware manifest
+
+on:
+  push:
+    branches:
+      - arkos-h700-research-audit
+    paths:
+      - .github/workflows/anbernic-stock-firmware.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Install gdown and archive tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y p7zip-full
+          python3 -m pip install --break-system-packages gdown
+      - name: List and retrieve official firmware folder
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p stock report
+          gdown --folder --remaining-ok 'https://drive.google.com/drive/folders/1cy0TvBVybDLQs0vzn7tXSEaUSnTuqg6f?usp=sharing' -O stock
+          find stock -type f -printf '%p\t%s bytes\n' | sort | tee report/files.txt
+          find stock -type f -maxdepth 5 -print0 | while IFS= read -r -d '' f; do
+            echo "===== $f ====="
+            file "$f"
+            case "$f" in
+              *.7z|*.zip|*.xz|*.gz)
+                7z l "$f" | tail -40
+                ;;
+            esac
+          done > report/file-details.txt
+          du -sh stock > report/total-size.txt
+      - name: Upload manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: anbernic-v124-firmware-manifest
+          path: report/
+          retention-days: 14
