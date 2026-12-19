@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Install image inspection tools
-        run: sudo apt-get update && sudo apt-get install -y p7zip-full e2fsprogs util-linux kmod file binutils
+        run: sudo apt-get update && sudo apt-get install -y p7zip-full e2fsprogs util-linux kmod file binutils gdisk parted
       - name: Download and verify V1.2.4 maintenance image
         shell: bash
         run: |
@@ -37,12 +37,20 @@ jobs:
           sha256sum "$IMG" | tee report/image-sha256.txt
           stat -c 'Image bytes: %s' "$IMG" | tee report/image-size.txt
           sudo sfdisk -d "$IMG" | tee report/partitions.txt
+          sudo sgdisk -p "$IMG" > report/sgdisk-partitions.txt 2>&1 || true
+          sudo sgdisk -v "$IMG" > report/sgdisk-verify.txt 2>&1 || true
+          sudo parted -s "$IMG" unit s print > report/parted-partitions.txt 2>&1 || true
+          sudo wipefs -n "$IMG" > report/wipefs-signatures.txt 2>&1 || true
+          dd if="$IMG" of=report/first-2m.bin bs=1M count=2 status=none
+          dd if="$IMG" of=report/last-2m.bin bs=1M count=2 skip=$(( $(stat -c %s "$IMG") / 1048576 - 2 )) status=none
+          file report/first-2m.bin report/last-2m.bin > report/gpt-header-files.txt
       - name: Inspect V1.2.4 rootfs kernel modules and libraries
         shell: bash
         run: |
           set -euo pipefail
           IMG=$(cat report/image-path.txt)
           LOOP=$(sudo losetup --find --show --partscan "$PWD/$IMG")
+          sudo partx -av "$LOOP" > report/partx.txt 2>&1 || true
           trap 'for d in /mnt/donor-*; do sudo umount "$d" 2>/dev/null || true; done; sudo losetup -d "$LOOP" 2>/dev/null || true' EXIT
           sleep 3
           lsblk -f "$LOOP" | tee report/lsblk.txt
