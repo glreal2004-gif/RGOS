@@ -1,0 +1,97 @@
+name: RG35XX-H H700 known-good KNULLI reference audit
+
+on:
+  push:
+    branches:
+      - arkos-h700-research-audit
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Install inspection tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xz-utils e2fsprogs util-linux file kmod device-tree-compiler
+      - name: Download official KNULLI RG35XX-H image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ref report
+          URL='https://github.com/knulli-cfw/knulli-linux/releases/download/20260511/knulli-h700-rg35xx-h-scarab-20260511.img.gz'
+          curl -fL --retry 3 "$URL" -o ref/knulli-h700.img.gz
+          echo 'c28a96f88b07e3adb4ea76b9874cd18ae177ec216bec2dac87c68795fb81291c  ref/knulli-h700.img.gz' | sha256sum -c -
+          gzip -t ref/knulli-h700.img.gz
+          gzip -dc ref/knulli-h700.img.gz > ref/knulli-h700.img
+          stat -c 'KNULLI raw image bytes: %s' ref/knulli-h700.img | tee report/image-size.txt
+          sha256sum ref/knulli-h700.img | tee report/image-sha256.txt
+          sudo sfdisk -d ref/knulli-h700.img | tee report/partitions.txt
+      - name: Inspect boot partitions, kernel and H700 modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOOP=$(sudo losetup --find --show --partscan "$PWD/ref/knulli-h700.img")
+          trap 'for m in /mnt/kpart*; do sudo umount "$m" 2>/dev/null || true; done; sudo losetup -d "$LOOP" 2>/dev/null || true' EXIT
+          sleep 2
+          mkdir -p report/partitions
+          for part in $(lsblk -lnpo NAME "$LOOP" | tail -n +2); do
+            n=$(basename "$part")
+            sudo blkid "$part" | tee "report/partitions/$n.blkid" || true
+            typ=$(sudo blkid -s TYPE -o value "$part" 2>/dev/null || true)
+            case "$typ" in
+              vfat|fat|ext4|squashfs|exfat|ntfs)
+                m="/mnt/kpart-$n"
+                sudo mkdir -p "$m"
+                if sudo mount -o ro "$part" "$m" 2>/dev/null; then
+                  echo "$part $typ $m" >> report/mounted-partitions.txt
+                  sudo find "$m" -maxdepth 5 -type f \( -iname 'boot.img' -o -iname 'Image' -o -iname '*.dtb' -o -iname 'mali_kbase.ko' -o -iname 'modules.dep' \) -printf '%p %s bytes\n' >> report/boot-and-module-files.txt || true
+                fi
+                ;;
+            esac
+          done
+          find /mnt/kpart-* -type f \( -name 'mali_kbase.ko' -o -name '8821cs.ko' -o -name 'modules.dep' \) -print 2>/dev/null | sort > report/module-paths.txt || true
+          while IFS= read -r f; do
+            echo "===== $f ====="
+            modinfo -F vermagic "$f" || true
+            sha256sum "$f"
+          done < report/module-paths.txt > report/module-vermagic-and-hashes.txt
+          find /mnt/kpart-* -type f \( -name 'boot.img' -o -name 'Image' \) -print 2>/dev/null | sort > report/kernel-image-paths.txt || true
+          while IFS= read -r f; do
+            echo "===== $f ====="
+            file "$f"
+            strings "$f" | grep -m 2 'Linux version' || true
+            sha256sum "$f"
+          done < report/kernel-image-paths.txt > report/kernel-versions-and-hashes.txt
+          find /mnt/kpart-* -type f -name '*.dtb' -print 2>/dev/null | sort | while IFS= read -r f; do
+            echo "===== $f ====="
+            fdtget -t s "$f" / model 2>/dev/null || true
+            fdtget -t s "$f" / compatible 2>/dev/null || true
+            sha256sum "$f"
+          done > report/dtb-models-and-hashes.txt
+          for f in report/*.txt; do [ -s "$f" ] || rm -f "$f"; done
+      - name: Publish reference report
+        if: always()
+        run: |
+          {
+            echo '# Official KNULLI RG35XX-H reference audit'
+            for f in report/*.txt; do
+              echo
+              echo "## $(basename "$f")"
+              cat "$f"
+            done
+            for f in report/partitions/*.blkid; do
+              echo
+              echo "## $(basename "$f")"
+              cat "$f"
+            done
+          } > report/REPORT.md
+          cat report/REPORT.md
+      - name: Upload reference evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: knulli-h700-reference-audit
+          path: report/
+          retention-days: 14
