@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - arkos-h700-research-audit
+    paths:
+      - .github/workflows/arkos-h700-research-audit.yml
 
 permissions:
   contents: read
