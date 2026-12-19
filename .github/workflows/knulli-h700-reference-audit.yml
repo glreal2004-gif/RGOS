@@ -1,4 +1,4 @@
-name: RG35XX-H H700 known-good KNULLI reference audit
+name: RG35XX-H KNULLI layout and userspace inventory
 
 on:
   push:
@@ -15,114 +15,74 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - name: Install inspection tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends xz-utils e2fsprogs util-linux file kmod device-tree-compiler
-      - name: Download official KNULLI RG35XX-H image
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y xz-utils e2fsprogs util-linux file kmod device-tree-compiler
+      - name: Download and verify official image
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p ref report
-          URL='https://github.com/knulli-cfw/knulli-linux/releases/download/20260511/knulli-h700-rg35xx-h-scarab-20260511.img.gz'
-          curl -fL --retry 3 "$URL" -o ref/knulli-h700.img.gz
-          echo 'c28a96f88b07e3adb4ea76b9874cd18ae177ec216bec2dac87c68795fb81291c  ref/knulli-h700.img.gz' | sha256sum -c -
-          gzip -t ref/knulli-h700.img.gz
-          gzip -dc ref/knulli-h700.img.gz > ref/knulli-h700.img
-          stat -c 'KNULLI raw image bytes: %s' ref/knulli-h700.img | tee report/image-size.txt
-          sha256sum ref/knulli-h700.img | tee report/image-sha256.txt
-          sudo sfdisk -d ref/knulli-h700.img | tee report/partitions.txt
-      - name: Inspect boot partitions, kernel and H700 modules
+          curl -fL --retry 3 'https://github.com/knulli-cfw/knulli-linux/releases/download/20260511/knulli-h700-rg35xx-h-scarab-20260511.img.gz' -o ref/knulli.img.gz
+          echo 'c28a96f88b07e3adb4ea76b9874cd18ae177ec216bec2dac87c68795fb81291c  ref/knulli.img.gz' | sha256sum -c -
+          gzip -t ref/knulli.img.gz
+          gzip -dc ref/knulli.img.gz > ref/knulli.img
+          stat -c '%s' ref/knulli.img > report/raw-image-size.txt
+          sha256sum ref/knulli.img > report/raw-image-sha256.txt
+          sudo sfdisk -d ref/knulli.img > report/partitions.txt
+      - name: Inventory mounted partitions and payload
         shell: bash
         run: |
-          set -euo pipefail
-          LOOP=$(sudo losetup --find --show --partscan "$PWD/ref/knulli-h700.img")
-          trap 'for m in /mnt/kpart*; do sudo umount "$m" 2>/dev/null || true; done; sudo losetup -d "$LOOP" 2>/dev/null || true' EXIT
-          sleep 2
+          set +e
           mkdir -p report/partitions
-          for part in $(lsblk -lnpo NAME "$LOOP" | tail -n +2); do
-            n=$(basename "$part")
-            sudo blkid "$part" | tee "report/partitions/$n.blkid" || true
-            typ=$(sudo blkid -s TYPE -o value "$part" 2>/dev/null || true)
-            case "$typ" in
-              vfat|fat|ext4|squashfs|exfat|ntfs)
-                m="/mnt/kpart-$n"
-                sudo mkdir -p "$m"
-                if sudo mount -o ro "$part" "$m" 2>/dev/null; then
-                  echo "$part $typ $m" >> report/mounted-partitions.txt
-                  sudo find "$m" -maxdepth 5 -type f \( -iname 'boot.img' -o -iname 'Image' -o -iname '*.dtb' -o -iname 'mali_kbase.ko' -o -iname 'modules.dep' \) -printf '%p %s bytes\n' >> report/boot-and-module-files.txt || true
-                fi
-                ;;
-            esac
+          LOOP=$(sudo losetup --find --show --partscan "$PWD/ref/knulli.img")
+          echo "$LOOP" > report/loop-device.txt
+          sleep 3
+          lsblk -f "$LOOP" > report/lsblk.txt 2>&1
+          for n in 1 2 3 4 5 6 7; do
+            PART="${LOOP}p${n}"
+            [ -b "$PART" ] || continue
+            sudo blkid "$PART" >> report/blkid.txt 2>&1
+            TYPE=$(sudo blkid -s TYPE -o value "$PART" 2>/dev/null)
+            MNT="/mnt/knulli-p${n}"
+            sudo mkdir -p "$MNT"
+            sudo mount -o ro "$PART" "$MNT" 2>/dev/null
+            if mountpoint -q "$MNT"; then
+              echo "p${n} $TYPE $MNT" >> report/mounts.txt
+              sudo find "$MNT" -type f -printf '%P\t%s\n' 2>/dev/null | sort > "report/partitions/p${n}-files.txt"
+            fi
           done
-          find /mnt/kpart-* -type f \( -name 'mali_kbase.ko' -o -name '8821cs.ko' -o -name 'modules.dep' \) -print 2>/dev/null | sort > report/module-paths.txt || true
-          while IFS= read -r f; do
-            echo "===== $f ====="
-            modinfo -F vermagic "$f" || true
-            sha256sum "$f"
-          done < report/module-paths.txt > report/module-vermagic-and-hashes.txt
-          find /mnt/kpart-* -type f \( -name 'boot.img' -o -name 'Image' \) -print 2>/dev/null | sort > report/kernel-image-paths.txt || true
-          while IFS= read -r f; do
-            echo "===== $f ====="
-            file "$f"
-            strings "$f" | grep -m 2 'Linux version' || true
-            sha256sum "$f"
-          done < report/kernel-image-paths.txt > report/kernel-versions-and-hashes.txt
-          find /mnt/kpart-* -type f -name '*.dtb' -print 2>/dev/null | sort | while IFS= read -r f; do
-            echo "===== $f ====="
-            fdtget -t s "$f" / model 2>/dev/null || true
-            fdtget -t s "$f" / compatible 2>/dev/null || true
-            sha256sum "$f"
-          done > report/dtb-models-and-hashes.txt
-          sudo find /mnt/kpart-loop2p3 -maxdepth 4 -type f -printf '%P\t%s bytes\n' 2>/dev/null | sort > report/knulli-boot-resource-files.txt || true
-          sudo find /mnt/kpart-* -type f \( -iname 'libSDL2-2.0.so*' -o -iname 'libSDL2.so*' -o -iname 'libmali.so*' -o -iname 'libMali.so*' -o -iname 'libEGL.so*' -o -iname 'libGLESv2.so*' -o -name 'mali_kbase.ko' -o -name '8821cs.ko' -o -name 'emulationstation' \) -printf '%p %s bytes\n' 2>/dev/null | sort > report/graphics-and-ui-files.txt || true
-          sudo find /mnt/kpart-loop2p3 -type f \( -iname '*.squashfs' -o -iname '*.sqfs' -o -iname '*.ext4' -o -iname '*.img' -o -iname '*.tar' -o -iname '*.tar.xz' \) -printf '%p %s bytes\n' 2>/dev/null | sort > report/rootfs-image-candidates.txt || true
-          BOOT=/mnt/kpart-loop2p3/partitions/boot.img
+          for MNT in /mnt/knulli-p*; do
+            [ -d "$MNT" ] || continue
+            sudo find "$MNT" -type f \( -iname 'boot.img' -o -iname 'Image' -o -iname '*.dtb' -o -iname '*.squashfs' -o -iname '*.sqfs' -o -iname '*.img' -o -iname '*.tar*' -o -iname '*rootfs*' -o -iname 'mali_kbase.ko' -o -iname 'modules.dep' -o -iname 'libmali.so*' -o -iname 'libSDL2*' -o -iname 'emulationstation' \) -printf '%p\t%s\n' 2>/dev/null
+          done | sort > report/payload-candidates.txt
+          BOOT=/mnt/knulli-p3/partitions/boot.img
           if [ -f "$BOOT" ]; then
-            python3 - "$BOOT" report/knulli-bootimg-details.txt <<'PY'
-import sys,struct,hashlib,subprocess
-p,out=sys.argv[1:]
-b=open(p,'rb').read()
-if b[:8]!=b'ANDROID!': raise SystemExit("not Android boot image")
-u=lambda o:struct.unpack_from('<I',b,o)[0]
-ks,rs,ss,ps,ds=u(8),u(16),u(24),u(36),u(40)
-align=lambda x:((x+ps-1)//ps)*ps
-ko=ps
-ro=ko+align(ks)
-do=ro+align(rs)
-k=b[ko:ko+ks]
-open('/tmp/knulli-kernel.bin','wb').write(k)
-lines=[
- f"kernel_size={ks}",f"ramdisk_size={rs}",f"second_size={ss}",f"page_size={ps}",f"dt_size={ds}",
- f"kernel_sha256={hashlib.sha256(k).hexdigest()}",
- f"ramdisk_sha256={hashlib.sha256(b[ro:ro+rs]).hexdigest()}",
- f"cmdline={b[64:576].split(bytes([0]))[0].decode(errors='replace')}",
- f"kernel_version={subprocess.run(['strings','/tmp/knulli-kernel.bin'],capture_output=True,text=True).stdout.split('Linux version ',1)[1].splitlines()[0] if 'Linux version ' in subprocess.run(['strings','/tmp/knulli-kernel.bin'],capture_output=True,text=True).stdout else 'not found'}"
-]
-if ds: lines.append(f"dtb_offset={do}")
-open(out,'w').write('\n'.join(lines)+'\n')
-PY
+            file "$BOOT" > report/boot-image-file.txt
+            python3 -c 'import sys,struct,hashlib; b=open(sys.argv[1],"rb").read(); ps=struct.unpack_from("<I",b,36)[0]; ks=struct.unpack_from("<I",b,8)[0]; rs=struct.unpack_from("<I",b,16)[0]; a=lambda x:((x+ps-1)//ps)*ps; ko=ps; ro=ko+a(ks); open(sys.argv[2],"wb").write(b[ko:ko+ks]); open(sys.argv[3],"wb").write(b[ro:ro+rs]); print("kernel",ks,"ramdisk",rs,"page",ps,"kernel_sha256",hashlib.sha256(b[ko:ko+ks]).hexdigest())' "$BOOT" ref/knulli-kernel.bin ref/knulli-ramdisk.gz > report/boot-image-details.txt
+            strings ref/knulli-kernel.bin | grep -m 2 'Linux version' >> report/kernel-version.txt
+            gzip -t ref/knulli-ramdisk.gz
+            mkdir -p ref/ramdisk
+            (cd ref/ramdisk && gzip -dc ../knulli-ramdisk.gz | cpio -idmu --quiet) 2> report/ramdisk-extract.txt
+            find ref/ramdisk -maxdepth 4 -type f -printf '%P\t%s\n' | sort > report/ramdisk-files.txt
           fi
-          for f in report/*.txt; do [ -s "$f" ] || rm -f "$f"; done
-      - name: Publish reference report
+          sudo losetup -d "$LOOP"
+      - name: Publish audit report
         if: always()
         run: |
           {
-            echo '# Official KNULLI RG35XX-H reference audit'
-            for f in report/*.txt; do
+            echo '# KNULLI H700 image audit'
+            for f in report/*.txt report/partitions/*.txt; do
+              [ -s "$f" ] || continue
               echo
-              echo "## $(basename "$f")"
-              cat "$f"
-            done
-            for f in report/partitions/*.blkid; do
-              echo
-              echo "## $(basename "$f")"
+              echo "## $f"
               cat "$f"
             done
           } > report/REPORT.md
           cat report/REPORT.md
-      - name: Upload reference evidence
+      - name: Upload report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: knulli-h700-reference-audit
+          name: knulli-layout-inventory
           path: report/
           retention-days: 14
