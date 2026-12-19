@@ -1,0 +1,156 @@
+name: ArkOS H700 source and boot audit
+
+on:
+  push:
+    branches:
+      - arkos-h700-research-audit
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Install audit tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends p7zip-full xz-utils e2fsprogs util-linux ntfs-3g file kmod cpio device-tree-compiler
+      - name: Checkout MustardOS boot and vendor sources
+        uses: actions/checkout@v4
+        with:
+          repository: MustardOS/roux
+          ref: d5e42e15a539d05ed5ac925ebcca1efa2ce11e90
+          path: mustard
+      - name: Fetch exact ArkOS release source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p source audit
+          base='https://github.com/lcdyk0517/baidupan2release/releases/download/backup-r3xs'
+          f1='ArkOS_R35S-R36S_v2.0_11072025_MultiPanel.img.xz.7z.001'
+          f2='ArkOS_R35S-R36S_v2.0_11072025_MultiPanel.img.xz.7z.002'
+          curl -fL --retry 3 "$base/$f1" -o "source/$f1"
+          curl -fL --retry 3 "$base/$f2" -o "source/$f2"
+          echo '76dda3708348d837c37e458cfe798d746de700f1ab9327af2989170d8792acc2  source/'"$f1" | sha256sum -c -
+          echo 'fb7e962f5685d9ae46be9807ee317d6bc27a43f71fc321161501519a20ae1661  source/'"$f2" | sha256sum -c -
+          7z x -y "source/$f1" -osource/extracted
+          rm -f "source/$f1" "source/$f2"
+          xz -t source/extracted/*.xz
+          xz -dc source/extracted/*.xz > source/arkos-original.img
+          rm -rf source/extracted
+          sha256sum source/arkos-original.img | tee audit/arkos-image.sha256
+          stat -c 'ArkOS raw image bytes: %s' source/arkos-original.img | tee audit/arkos-image-size.txt
+      - name: Audit ArkOS partition and root filesystem
+        shell: bash
+        run: |
+          set -euo pipefail
+          DISK="$PWD/source/arkos-original.img"
+          sudo sfdisk -d "$DISK" | tee audit/arkos-partitions.txt
+          LOOP=$(sudo losetup --find --show --partscan "$DISK")
+          trap 'sudo umount /mnt/arkroot 2>/dev/null || true; sudo umount /mnt/arkroms 2>/dev/null || true; sudo losetup -d "$LOOP" 2>/dev/null || true' EXIT
+          sleep 2
+          sudo mkdir -p /mnt/arkroot /mnt/arkroms
+          sudo blkid "${LOOP}p2" | tee audit/arkos-rootfs-blkid.txt
+          sudo e2fsck -fn "${LOOP}p2" > audit/arkos-e2fsck.txt 2>&1 || true
+          sudo mount -o ro,noload "${LOOP}p2" /mnt/arkroot
+          sudo mount -o ro "${LOOP}p3" /mnt/arkroms || true
+          sudo cp /mnt/arkroot/etc/fstab audit/arkos-fstab.txt
+          sudo find /mnt/arkroot/etc/systemd/system -maxdepth 3 -type l -o -type f 2>/dev/null | sort | head -500 > audit/arkos-systemd-inventory.txt
+          sudo find /mnt/arkroot -maxdepth 4 \( -iname '*firstboot*' -o -iname '*expand*exfat*' -o -iname '*oga*event*' -o -iname '*autosuspend*' \) -print | sort > audit/arkos-hardware-script-inventory.txt
+          sudo test -e /mnt/arkroot/init && ls -l /mnt/arkroot/init > audit/arkos-init-status.txt || echo 'No /init at rootfs root' > audit/arkos-init-status.txt
+          sudo readlink -f /mnt/arkroot/sbin/init | tee audit/arkos-sbin-init.txt
+          sudo du -sh /mnt/arkroot /mnt/arkroms 2>/dev/null | tee audit/arkos-mounted-sizes.txt
+          sudo umount /mnt/arkroms 2>/dev/null || true
+          sudo umount /mnt/arkroot
+          sudo losetup -d "$LOOP"
+          trap - EXIT
+      - name: Verify H700 kernel and vendor modules from MustardOS
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mustard
+          mkdir -p ../audit/h700-vendor ../audit/h700-ramdisk ../audit/h700-boot
+          cp boot/rg35xx-h/kernel.xz ../audit/h700-boot/
+          cp boot/rg35xx-h/ramdisk.gz ../audit/h700-boot/
+          cp boot/rg35xx-h/bootimg.json ../audit/h700-boot/
+          cp boot/rg35xx-h/env.img.xz ../audit/h700-boot/
+          cp boot/rg35xx-h/boot0.img.xz ../audit/h700-boot/
+          cp files/vendor/h700/overlay.tar.xz ../audit/h700-vendor/
+          xz -dc ../audit/h700-boot/kernel.xz > ../audit/h700-boot/kernel.bin
+          echo 'MustardOS H700 kernel SHA-256:' | tee ../audit/h700-kernel-check.txt
+          sha256sum ../audit/h700-boot/kernel.bin | tee -a ../audit/h700-kernel-check.txt
+          strings ../audit/h700-boot/kernel.bin | grep -m 2 'Linux version' | tee -a ../audit/h700-kernel-check.txt || true
+          if echo '71d73e1d7ca4d2de982a7a4cf27f7b780957c5f7e6ccfbdb21e8dfada74823b6  ../audit/h700-boot/kernel.bin' | sha256sum -c -; then
+            echo 'EXACT_MATCH_TO_STOCK_KERNEL_#14=YES' | tee -a ../audit/h700-kernel-check.txt
+          else
+            echo 'EXACT_MATCH_TO_STOCK_KERNEL_#14=NO' | tee -a ../audit/h700-kernel-check.txt
+          fi
+          tar -xJf ../audit/h700-vendor/overlay.tar.xz -C ../audit/h700-vendor
+          find ../audit/h700-vendor -type f \( -name 'mali_kbase.ko' -o -name '8821cs.ko' \) -print | tee ../audit/h700-module-paths.txt
+          while IFS= read -r mod; do
+            echo "===== $mod ====="
+            modinfo -F vermagic "$mod" || true
+            strings "$mod" | grep -m 2 -E 'vermagic=|depends=' || true
+          done < ../audit/h700-module-paths.txt > ../audit/h700-module-vermagic.txt
+          find ../audit/h700-vendor -type f \( -name 'libmali.so*' -o -name 'libEGL.so*' -o -name 'libGLESv2.so*' \) -printf '%p %s bytes\n' | sort > ../audit/h700-gpu-library-inventory.txt
+          tar -tzf ../audit/h700-boot/ramdisk.gz > ../audit/h700-stock-ramdisk-files.txt 2>&1 || true
+          mkdir -p ../audit/h700-ramdisk/unpacked
+          gzip -dc ../audit/h700-boot/ramdisk.gz | (cd ../audit/h700-ramdisk/unpacked && cpio -idmu --quiet)
+          for f in init init.rc fstab; do
+            if [ -f "../audit/h700-ramdisk/unpacked/$f" ]; then
+              cp "../audit/h700-ramdisk/unpacked/$f" "../audit/h700-ramdisk/$f.txt"
+            fi
+          done
+          cat ../audit/h700-boot/bootimg.json | tee ../audit/h700-bootimg-config.json
+          strings ../audit/h700-boot/env.img.xz | grep -E 'mmc_root|root=/dev/mmcblk|boot_normal|bootcmd' > ../audit/h700-env-strings.txt || true
+          cd ..
+      - name: Build evidence report
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '# ArkOS / RG35XX-H automated source audit'
+            echo
+            echo "Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo '## ArkOS base image'
+            cat audit/arkos-image-size.txt 2>/dev/null || true
+            cat audit/arkos-image.sha256 2>/dev/null || true
+            echo
+            echo '## ArkOS partition map'
+            cat audit/arkos-partitions.txt 2>/dev/null || true
+            echo
+            echo '## ArkOS rootfs'
+            cat audit/arkos-rootfs-blkid.txt audit/arkos-init-status.txt audit/arkos-sbin-init.txt 2>/dev/null || true
+            echo
+            echo '## H700 kernel identity'
+            cat audit/h700-kernel-check.txt 2>/dev/null || true
+            echo
+            echo '## H700 boot image command line'
+            cat audit/h700-bootimg-config.json 2>/dev/null || true
+            echo
+            echo '## H700 module vermagic'
+            cat audit/h700-module-vermagic.txt 2>/dev/null || true
+            echo
+            echo '## H700 Mali library inventory'
+            cat audit/h700-gpu-library-inventory.txt 2>/dev/null || true
+            echo
+            echo '## H700 boot environment'
+            cat audit/h700-env-strings.txt 2>/dev/null || true
+            echo
+            echo '## First-boot and hardware service inventory'
+            cat audit/arkos-hardware-script-inventory.txt 2>/dev/null || true
+            echo
+            echo '## Filesystem integrity report'
+            cat audit/arkos-e2fsck.txt 2>/dev/null || true
+          } > audit/REPORT.md
+          cat audit/REPORT.md
+      - name: Upload audit evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arkos-h700-source-audit
+          path: audit/
+          retention-days: 14
