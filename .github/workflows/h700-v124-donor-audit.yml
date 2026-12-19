@@ -37,6 +37,36 @@ jobs:
           stat -c 'Image bytes: %s' "$IMG" | tee report/image-size.txt
           sudo sgdisk -p "$IMG" | tee report/sgdisk-partitions.txt
           sudo sgdisk -v "$IMG" | tee report/sgdisk-verify.txt || true
+          BOOTOFF=$((303104 * 512))
+          BOOTSIZE=$((131072 * 512))
+          BOOTLOOP=$(sudo losetup --find --show --read-only --offset "$BOOTOFF" --sizelimit "$BOOTSIZE" "$PWD/$IMG")
+          sudo dd if="$BOOTLOOP" of=report/stock-boot.img bs=4M status=none
+          sudo losetup -d "$BOOTLOOP"
+          file report/stock-boot.img | tee report/stock-boot-file.txt
+          python3 - <<'PY'
+import struct,hashlib
+b=open('report/stock-boot.img','rb').read()
+if b[:8] != b'ANDROID!':
+    raise SystemExit('Boot partition is not Android boot image')
+u=lambda o: struct.unpack_from('<I',b,o)[0]
+ks,rs,ps=u(8),u(16),u(36)
+al=lambda x: ((x+ps-1)//ps)*ps
+ko=ps; ro=ko+al(ks)
+k=b[ko:ko+ks]; ram=b[ro:ro+rs]
+open('report/v124-kernel.bin','wb').write(k)
+open('report/v124-ramdisk.gz','wb').write(ram)
+with open('report/boot-kernel-details.txt','w') as f:
+    f.write(f'kernel_size={ks}\nramdisk_size={rs}\npage_size={ps}\n')
+    f.write(f'kernel_sha256={hashlib.sha256(k).hexdigest()}\n')
+    f.write(f'ramdisk_sha256={hashlib.sha256(ram).hexdigest()}\n')
+PY
+          strings report/v124-kernel.bin | grep -m 2 'Linux version' | tee report/v124-kernel-version.txt || true
+          sha256sum report/v124-kernel.bin | tee report/v124-kernel-sha256.txt
+          if echo '71d73e1d7ca4d2de982a7a4cf27f7b780957c5f7e6ccfbdb21e8dfada74823b6  report/v124-kernel.bin' | sha256sum -c -; then
+            echo 'EXACT_STOCK_KERNEL_14_MATCH=YES' | tee report/kernel-14-match.txt
+          else
+            echo 'EXACT_STOCK_KERNEL_14_MATCH=NO' | tee report/kernel-14-match.txt
+          fi
       - name: Inspect V1.2.4 rootfs kernel modules and libraries
         shell: bash
         run: |
