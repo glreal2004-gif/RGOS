@@ -56,6 +56,26 @@ jobs:
             sudo find "$MNT" -type f \( -iname 'boot.img' -o -iname 'Image' -o -iname '*.dtb' -o -iname '*.squashfs' -o -iname '*.sqfs' -o -iname '*.img' -o -iname '*.tar*' -o -iname '*rootfs*' -o -iname 'mali_kbase.ko' -o -iname 'modules.dep' -o -iname 'libmali.so*' -o -iname 'libSDL2*' -o -iname 'emulationstation' \) -printf '%p\t%s\n' 2>/dev/null
           done | sort > report/payload-candidates.txt
           BOOT=/mnt/knulli-p3/partitions/boot.img
+          KNROOT=/mnt/knulli-p3/boot/knulli
+          if [ -f "$KNROOT" ]; then
+            file "$KNROOT" > report/knulli-root-image-file.txt
+            ls -lh "$KNROOT" > report/knulli-root-image-ls.txt
+            blkid -p "$KNROOT" > report/knulli-root-image-blkid.txt 2>&1 || true
+            strings -n 8 "$KNROOT" | grep -m 40 -Ei 'squashfs|ext[234]|rootfs|batocera|knulli|Linux version|/usr/lib|/etc' > report/knulli-root-image-strings.txt || true
+            unsquashfs -s "$KNROOT" > report/knulli-squashfs-superblock.txt 2>&1 || true
+            unsquashfs -ll "$KNROOT" > report/knulli-squashfs-list.txt 2>&1 || true
+            mkdir -p ref/knulli-root
+            if grep -qi 'squashfs' report/knulli-root-image-file.txt; then
+              unsquashfs -d ref/knulli-root "$KNROOT" >/dev/null 2>&1 || true
+            fi
+            if [ -d ref/knulli-root/lib/modules ]; then
+              find ref/knulli-root/lib/modules -type f -name '*.ko' -print > report/knulli-root-modules.txt
+              find ref/knulli-root/usr/lib -maxdepth 2 -type f \( -iname 'libmali.so*' -o -iname 'libEGL.so*' -o -iname 'libGLESv2.so*' -o -iname 'libSDL2*' \) -printf '%p %s bytes\n' > report/knulli-root-gpu-libraries.txt 2>/dev/null || true
+              for f in ref/knulli-root/etc/fstab ref/knulli-root/etc/init.d/rcS ref/knulli-root/etc/init.d/S03modules ref/knulli-root/etc/init.d/S06audio; do
+                [ -f "$f" ] && cp "$f" "report/$(basename "$(dirname "$f")")-$(basename "$f").txt"
+              done
+            fi
+          fi
           if [ -f "$BOOT" ]; then
             file "$BOOT" > report/boot-image-file.txt
             python3 -c 'import sys,struct,hashlib; b=open(sys.argv[1],"rb").read(); ps=struct.unpack_from("<I",b,36)[0]; ks=struct.unpack_from("<I",b,8)[0]; rs=struct.unpack_from("<I",b,16)[0]; a=lambda x:((x+ps-1)//ps)*ps; ko=ps; ro=ko+a(ks); open(sys.argv[2],"wb").write(b[ko:ko+ks]); open(sys.argv[3],"wb").write(b[ro:ro+rs]); print("kernel",ks,"ramdisk",rs,"page",ps,"kernel_sha256",hashlib.sha256(b[ko:ko+ks]).hexdigest())' "$BOOT" ref/knulli-kernel.bin ref/knulli-ramdisk.gz > report/boot-image-details.txt
