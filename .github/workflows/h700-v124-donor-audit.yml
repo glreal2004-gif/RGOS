@@ -1,0 +1,106 @@
+name: Audit RG35XX-H V1.2.4 donor modules
+
+on:
+  push:
+    branches:
+      - arkos-h700-research-audit
+    paths:
+      - .github/workflows/h700-v124-donor-audit.yml
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Install image inspection tools
+        run: sudo apt-get update && sudo apt-get install -y p7zip-full e2fsprogs util-linux kmod file binutils
+      - name: Download and verify V1.2.4 maintenance image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p donor report
+          base='https://github.com/cbepx-me/Anbernic-H700-RG-xx-StockOS-Modification/releases/download/20260605'
+          curl -fL --retry 3 "$base/RG35XXH-V1.2.4-BASE-20260522-mod-v3.9.9.7z.001" -o donor/stock.7z.001
+          curl -fL --retry 3 "$base/RG35XXH-V1.2.4-BASE-20260522-mod-v3.9.9.7z.002" -o donor/stock.7z.002
+          curl -fL --retry 3 "$base/RG35XXH-V1.2.4-BASE-20260522-mod-v3.9.9.img.md5" -o donor/stock.img.md5
+          7z t donor/stock.7z.001 | tee report/archive-test.txt
+          7z x -y donor/stock.7z.001 -odonor/extracted
+          find donor/extracted -maxdepth 2 -type f -printf '%p\t%s bytes\n' | tee report/extracted-image-files.txt
+          IMG=$(find donor/extracted -type f -iname '*.img' | head -1)
+          test -n "$IMG"
+          echo "$IMG" > report/image-path.txt
+          md5sum "$IMG" | tee report/image-md5.txt
+          cat donor/stock.img.md5 | tee report/published-image-md5.txt
+          sha256sum "$IMG" | tee report/image-sha256.txt
+          stat -c 'Image bytes: %s' "$IMG" | tee report/image-size.txt
+          sudo sfdisk -d "$IMG" | tee report/partitions.txt
+      - name: Inspect V1.2.4 rootfs kernel modules and libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMG=$(cat report/image-path.txt)
+          LOOP=$(sudo losetup --find --show --partscan "$PWD/$IMG")
+          trap 'for d in /mnt/donor-*; do sudo umount "$d" 2>/dev/null || true; done; sudo losetup -d "$LOOP" 2>/dev/null || true' EXIT
+          sleep 3
+          lsblk -f "$LOOP" | tee report/lsblk.txt
+          for n in $(lsblk -lnpo NAME "$LOOP" | tail -n +2); do
+            sudo blkid "$n" || true
+          done > report/blkid.txt
+          ROOT=''
+          for n in $(lsblk -lnpo NAME "$LOOP" | tail -n +2); do
+            TYPE=$(sudo blkid -s TYPE -o value "$n" 2>/dev/null || true)
+            if [ "$TYPE" = ext4 ]; then
+              MNT="/mnt/donor-$(basename "$n")"
+              sudo mkdir -p "$MNT"
+              sudo mount -o ro,noload "$n" "$MNT" || continue
+              SIZE=$(sudo du -sx "$MNT" | awk '{print $1}')
+              echo "$n $TYPE $MNT $SIZE" >> report/ext4-mounts.txt
+              if sudo test -d "$MNT/lib/modules"; then ROOT="$MNT"; fi
+            fi
+          done
+          if [ -z "$ROOT" ]; then
+            echo 'No mounted ext4 partition exposed /lib/modules' | tee report/rootfs-error.txt
+            exit 1
+          fi
+          echo "$ROOT" > report/rootfs-path.txt
+          sudo find "$ROOT/lib/modules" -type f -name '*.ko' -printf '%p\t%s bytes\n' | sort > report/module-inventory.txt
+          sudo find "$ROOT/lib/modules" -type f -name '*.ko' -print | while IFS= read -r f; do
+            echo "===== $f ====="
+            sudo modinfo -F vermagic "$f" 2>/dev/null || true
+            sudo modinfo -F srcversion "$f" 2>/dev/null || true
+            sudo modinfo -F depends "$f" 2>/dev/null || true
+            sudo sha256sum "$f"
+          done > report/module-metadata.txt
+          sudo find "$ROOT" -type f \( -iname 'libmali.so*' -o -iname 'libEGL.so*' -o -iname 'libGLESv2.so*' -o -iname 'libSDL2*' -o -iname 'libSDL2-2.0.so*' -o -iname 'retroarch' -o -iname 'emulationstation' \) -printf '%p\t%s bytes\n' | sort > report/graphics-userland-inventory.txt
+          sudo find "$ROOT/etc" "$ROOT/usr" -type f \( -iname '*suspend*' -o -iname '*power*' -o -iname '*brightness*' -o -iname '*audio*' -o -iname '*input*' \) -printf '%p\t%s bytes\n' 2>/dev/null | sort | head -300 > report/hardware-integration-files.txt
+          sudo find "$ROOT/lib/firmware" -type f -printf '%p\t%s bytes\n' 2>/dev/null | sort > report/firmware-inventory.txt
+          for f in "$ROOT/etc/fstab" "$ROOT/etc/os-release" "$ROOT/etc/inittab"; do
+            [ -f "$f" ] && sudo cp "$f" "report/$(basename "$f").txt"
+          done
+          sudo umount "$ROOT"
+          sudo losetup -d "$LOOP"
+          trap - EXIT
+      - name: Summarize evidence
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '# RG35XX-H V1.2.4 donor component audit'
+            for f in report/*.txt; do
+              [ -s "$f" ] || continue
+              echo
+              echo "## $f"
+              cat "$f"
+            done
+          } > report/REPORT.md
+          cat report/REPORT.md
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: h700-v124-donor-audit
+          path: report/
+          retention-days: 14
