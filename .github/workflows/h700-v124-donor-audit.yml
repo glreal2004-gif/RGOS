@@ -28,7 +28,6 @@ jobs:
           curl -fL --retry 3 "$base/RG35XXH-V1.2.4-BASE-20260522-mod-v3.9.9.img.md5" -o donor/stock.img.md5
           7z t donor/stock.7z.001 | tee report/archive-test.txt
           7z x -y donor/stock.7z.001 -odonor/extracted
-          find donor/extracted -maxdepth 2 -type f -printf '%p\t%s bytes\n' | tee report/extracted-image-files.txt
           IMG=$(find donor/extracted -type f -iname '*.img' | head -1)
           test -n "$IMG"
           echo "$IMG" > report/image-path.txt
@@ -36,60 +35,42 @@ jobs:
           cat donor/stock.img.md5 | tee report/published-image-md5.txt
           sha256sum "$IMG" | tee report/image-sha256.txt
           stat -c 'Image bytes: %s' "$IMG" | tee report/image-size.txt
-          sudo sfdisk -d "$IMG" | tee report/partitions.txt
-          sudo sgdisk -p "$IMG" > report/sgdisk-partitions.txt 2>&1 || true
-          sudo sgdisk -v "$IMG" > report/sgdisk-verify.txt 2>&1 || true
-          sudo parted -s "$IMG" unit s print > report/parted-partitions.txt 2>&1 || true
-          sudo wipefs -n "$IMG" > report/wipefs-signatures.txt 2>&1 || true
-          dd if="$IMG" of=report/first-2m.bin bs=1M count=2 status=none
-          dd if="$IMG" of=report/last-2m.bin bs=1M count=2 skip=$(( $(stat -c %s "$IMG") / 1048576 - 2 )) status=none
-          file report/first-2m.bin report/last-2m.bin > report/gpt-header-files.txt
+          sudo sgdisk -p "$IMG" | tee report/sgdisk-partitions.txt
+          sudo sgdisk -v "$IMG" | tee report/sgdisk-verify.txt || true
       - name: Inspect V1.2.4 rootfs kernel modules and libraries
         shell: bash
         run: |
           set -euo pipefail
           IMG=$(cat report/image-path.txt)
-          LOOP=$(sudo losetup --find --show --partscan "$PWD/$IMG")
-          sudo partx -av "$LOOP" > report/partx.txt 2>&1 || true
-          trap 'for d in /mnt/donor-*; do sudo umount "$d" 2>/dev/null || true; done; sudo losetup -d "$LOOP" 2>/dev/null || true' EXIT
-          sleep 3
-          lsblk -f "$LOOP" | tee report/lsblk.txt
-          for n in $(lsblk -lnpo NAME "$LOOP" | tail -n +2); do
-            sudo blkid "$n" || true
-          done > report/blkid.txt
-          ROOT=''
-          for n in $(lsblk -lnpo NAME "$LOOP" | tail -n +2); do
-            TYPE=$(sudo blkid -s TYPE -o value "$n" 2>/dev/null || true)
-            if [ "$TYPE" = ext4 ]; then
-              MNT="/mnt/donor-$(basename "$n")"
-              sudo mkdir -p "$MNT"
-              sudo mount -o ro,noload "$n" "$MNT" || continue
-              SIZE=$(sudo du -sx "$MNT" | awk '{print $1}')
-              echo "$n $TYPE $MNT $SIZE" >> report/ext4-mounts.txt
-              if sudo test -d "$MNT/lib/modules"; then ROOT="$MNT"; fi
-            fi
-          done
-          if [ -z "$ROOT" ]; then
-            echo 'No mounted ext4 partition exposed /lib/modules' | tee report/rootfs-error.txt
+          OFFSET=$((434176 * 512))
+          SIZE=$((14673920 * 512))
+          ROOTLOOP=$(sudo losetup --find --show --read-only --offset "$OFFSET" --sizelimit "$SIZE" "$PWD/$IMG")
+          trap 'sudo umount /mnt/donor-root 2>/dev/null || true; sudo losetup -d "$ROOTLOOP" 2>/dev/null || true' EXIT
+          sudo blkid -p "$ROOTLOOP" | tee report/rootfs-blkid.txt
+          TYPE=$(sudo blkid -p -s TYPE -o value "$ROOTLOOP")
+          if [ "$TYPE" != ext4 ]; then
+            echo "Expected ext4 p5 at start sector 434176; found $TYPE" | tee report/rootfs-error.txt
             exit 1
           fi
-          echo "$ROOT" > report/rootfs-path.txt
-          sudo find "$ROOT/lib/modules" -type f -name '*.ko' -printf '%p\t%s bytes\n' | sort > report/module-inventory.txt
-          sudo find "$ROOT/lib/modules" -type f -name '*.ko' -print | while IFS= read -r f; do
+          sudo mkdir -p /mnt/donor-root
+          sudo mount -o ro,noload "$ROOTLOOP" /mnt/donor-root
+          sudo e2fsck -fn "$ROOTLOOP" > report/rootfs-e2fsck.txt 2>&1 || true
+          sudo find /mnt/donor-root/lib/modules -type f -name '*.ko' -printf '%p\t%s bytes\n' | sort > report/module-inventory.txt
+          sudo find /mnt/donor-root/lib/modules -type f -name '*.ko' -print | while IFS= read -r f; do
             echo "===== $f ====="
             sudo modinfo -F vermagic "$f" 2>/dev/null || true
             sudo modinfo -F srcversion "$f" 2>/dev/null || true
             sudo modinfo -F depends "$f" 2>/dev/null || true
             sudo sha256sum "$f"
           done > report/module-metadata.txt
-          sudo find "$ROOT" -type f \( -iname 'libmali.so*' -o -iname 'libEGL.so*' -o -iname 'libGLESv2.so*' -o -iname 'libSDL2*' -o -iname 'libSDL2-2.0.so*' -o -iname 'retroarch' -o -iname 'emulationstation' \) -printf '%p\t%s bytes\n' | sort > report/graphics-userland-inventory.txt
-          sudo find "$ROOT/etc" "$ROOT/usr" -type f \( -iname '*suspend*' -o -iname '*power*' -o -iname '*brightness*' -o -iname '*audio*' -o -iname '*input*' \) -printf '%p\t%s bytes\n' 2>/dev/null | sort | head -300 > report/hardware-integration-files.txt
-          sudo find "$ROOT/lib/firmware" -type f -printf '%p\t%s bytes\n' 2>/dev/null | sort > report/firmware-inventory.txt
-          for f in "$ROOT/etc/fstab" "$ROOT/etc/os-release" "$ROOT/etc/inittab"; do
+          sudo find /mnt/donor-root -type f \( -iname 'libmali.so*' -o -iname 'libEGL.so*' -o -iname 'libGLESv2.so*' -o -iname 'libSDL2*' -o -iname 'libSDL2-2.0.so*' -o -iname 'retroarch' -o -iname 'emulationstation' \) -printf '%p\t%s bytes\n' | sort > report/graphics-userland-inventory.txt
+          sudo find /mnt/donor-root/etc /mnt/donor-root/usr -type f \( -iname '*suspend*' -o -iname '*power*' -o -iname '*brightness*' -o -iname '*audio*' -o -iname '*input*' \) -printf '%p\t%s bytes\n' 2>/dev/null | sort | head -300 > report/hardware-integration-files.txt
+          sudo find /mnt/donor-root/lib/firmware -type f -printf '%p\t%s bytes\n' 2>/dev/null | sort > report/firmware-inventory.txt
+          for f in /mnt/donor-root/etc/fstab /mnt/donor-root/etc/os-release /mnt/donor-root/etc/inittab; do
             [ -f "$f" ] && sudo cp "$f" "report/$(basename "$f").txt"
           done
-          sudo umount "$ROOT"
-          sudo losetup -d "$LOOP"
+          sudo umount /mnt/donor-root
+          sudo losetup -d "$ROOTLOOP"
           trap - EXIT
       - name: Summarize evidence
         if: always()
