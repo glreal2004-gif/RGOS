@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - arkos-h700-research-audit
+    paths:
+      - .github/workflows/knulli-h700-reference-audit.yml
 
 permissions:
   contents: read
@@ -70,6 +72,35 @@ jobs:
             fdtget -t s "$f" / compatible 2>/dev/null || true
             sha256sum "$f"
           done > report/dtb-models-and-hashes.txt
+          sudo find /mnt/kpart-loop2p3 -maxdepth 4 -type f -printf '%P\t%s bytes\n' 2>/dev/null | sort > report/knulli-boot-resource-files.txt || true
+          sudo find /mnt/kpart-* -type f \( -iname 'libSDL2-2.0.so*' -o -iname 'libSDL2.so*' -o -iname 'libmali.so*' -o -iname 'libMali.so*' -o -iname 'libEGL.so*' -o -iname 'libGLESv2.so*' -o -name 'mali_kbase.ko' -o -name '8821cs.ko' -o -name 'emulationstation' \) -printf '%p %s bytes\n' 2>/dev/null | sort > report/graphics-and-ui-files.txt || true
+          sudo find /mnt/kpart-loop2p3 -type f \( -iname '*.squashfs' -o -iname '*.sqfs' -o -iname '*.ext4' -o -iname '*.img' -o -iname '*.tar' -o -iname '*.tar.xz' \) -printf '%p %s bytes\n' 2>/dev/null | sort > report/rootfs-image-candidates.txt || true
+          BOOT=/mnt/kpart-loop2p3/partitions/boot.img
+          if [ -f "$BOOT" ]; then
+            python3 - "$BOOT" report/knulli-bootimg-details.txt <<'PY'
+import sys,struct,hashlib,subprocess
+p,out=sys.argv[1:]
+b=open(p,'rb').read()
+if b[:8]!=b'ANDROID!': raise SystemExit("not Android boot image")
+u=lambda o:struct.unpack_from('<I',b,o)[0]
+ks,rs,ss,ps,ds=u(8),u(16),u(24),u(36),u(40)
+align=lambda x:((x+ps-1)//ps)*ps
+ko=ps
+ro=ko+align(ks)
+do=ro+align(rs)
+k=b[ko:ko+ks]
+open('/tmp/knulli-kernel.bin','wb').write(k)
+lines=[
+ f"kernel_size={ks}",f"ramdisk_size={rs}",f"second_size={ss}",f"page_size={ps}",f"dt_size={ds}",
+ f"kernel_sha256={hashlib.sha256(k).hexdigest()}",
+ f"ramdisk_sha256={hashlib.sha256(b[ro:ro+rs]).hexdigest()}",
+ f"cmdline={b[64:576].split(bytes([0]))[0].decode(errors='replace')}",
+ f"kernel_version={subprocess.run(['strings','/tmp/knulli-kernel.bin'],capture_output=True,text=True).stdout.split('Linux version ',1)[1].splitlines()[0] if 'Linux version ' in subprocess.run(['strings','/tmp/knulli-kernel.bin'],capture_output=True,text=True).stdout else 'not found'}"
+]
+if ds: lines.append(f"dtb_offset={do}")
+open(out,'w').write('\n'.join(lines)+'\n')
+PY
+          fi
           for f in report/*.txt; do [ -s "$f" ] || rm -f "$f"; done
       - name: Publish reference report
         if: always()
